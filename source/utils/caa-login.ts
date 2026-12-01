@@ -163,7 +163,8 @@ function expressionItems(expression: string): string[] {
 	let index = 1;
 	while (index < expression.length - 1) {
 		const character = expression[index]!;
-		if (/\s/.test(character)) {
+		// Minified payloads separate operands with spaces, verbose ones with commas
+		if (/[\s,]/.test(character)) {
 			index++;
 			continue;
 		}
@@ -175,7 +176,7 @@ function expressionItems(expression: string): string[] {
 			const literal = readJsonString(expression, index);
 			item = literal ? expression.slice(index, literal.end) : '';
 		} else {
-			item = /^[^()\s"]+/.exec(expression.slice(index))?.[0] ?? '';
+			item = /^[^()\s",]+/.exec(expression.slice(index))?.[0] ?? '';
 		}
 
 		if (!item) {
@@ -205,21 +206,31 @@ function allStrings(result: unknown): string[] {
 	return strings;
 }
 
+/** Map and array operators, minified (`f4i`/`dkc`) and verbose. */
+const mapOperators: Record<string, string> = {
+	f4i: 'dkc',
+	'bk.action.map.Make': 'bk.action.array.Make',
+};
+
 /**
  * Look up `key` in a Bloks map, descending into its `server_params` map.
  * Bloks encodes maps as `(f4i (dkc k1 k2 ...) (dkc v1 v2 ...))`: a key array
- * followed by a separate value array, not adjacent key/value pairs.
+ * followed by a separate value array, not adjacent key/value pairs. Verbose
+ * payloads spell the same map `(bk.action.map.Make, (bk.action.array.Make, k1,
+ * ...), (bk.action.array.Make, v1, ...))` and may wrap `server_params` in a
+ * `params` map encoded with `bk.action.string.JsonEncode`.
  */
 function readMapParameter(map: string, key: string): string | undefined {
 	let expression = map;
 	while (expression) {
 		const items = expressionItems(expression);
-		if (items.length !== 3 || items[0] !== 'f4i') return undefined;
+		const arrayOperator = mapOperators[items[0] ?? ''];
+		if (items.length !== 3 || !arrayOperator) return undefined;
 		const keys = expressionItems(items[1]!);
 		const values = expressionItems(items[2]!);
 		if (
-			keys[0] !== 'dkc' ||
-			values[0] !== 'dkc' ||
+			keys[0] !== arrayOperator ||
+			values[0] !== arrayOperator ||
 			keys.length !== values.length
 		) {
 			return undefined;
@@ -236,13 +247,29 @@ function readMapParameter(map: string, key: string): string | undefined {
 				return rawValue.startsWith('"') ? (JSON.parse(rawValue) as string) : '';
 			}
 
-			if (name === 'server_params') {
-				expression = rawValue;
+			if (name === 'server_params' || name === 'params') {
+				expression = unwrapJsonEncode(rawValue);
 			}
 		}
 	}
 
 	return undefined;
+}
+
+/** `(bk.action.string.JsonEncode, x)` → `x`; anything else unchanged. */
+function unwrapJsonEncode(expression: string): string {
+	const items = expressionItems(expression);
+	return items.length === 2 && items[0] === 'bk.action.string.JsonEncode'
+		? items[1]!
+		: expression;
+}
+
+/** Index of the first Bloks map at or after `from`, or -1. */
+function nextMapStart(text: string, from: number): number {
+	const starts = Object.keys(mapOperators)
+		.map(operator => text.indexOf(`(${operator}`, from))
+		.filter(index => index !== -1);
+	return starts.length > 0 ? Math.min(...starts) : -1;
 }
 
 /**
@@ -260,7 +287,7 @@ export function extractAppParameter(
 		let found = text.indexOf(anchor);
 		while (found !== -1) {
 			const afterAnchor = found + anchor.length;
-			const mapStart = text.indexOf('(f4i', afterAnchor);
+			const mapStart = nextMapStart(text, afterAnchor);
 			appReference.lastIndex = afterAnchor;
 			const nextApp = appReference.exec(text);
 			// The map must belong to this app, not to a later app reference

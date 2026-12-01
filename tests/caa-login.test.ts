@@ -257,6 +257,12 @@ test('extractAppParameter: descends into nested server_params', t => {
 	);
 });
 
+test('extractAppParameter: reads verbose maps with params wrapped in JsonEncode', t => {
+	// Shape of a real profile-code redirect (values shortened)
+	const action = `(bk.action.qpl.MarkerAnnotate, (bk.action.map.Make, (bk.action.array.Make, "app_id"), (bk.action.array.Make, "${apApp}"))), (bk.action.bloks.AsyncActionWithDataManifest, "${apApp}", (bk.action.map.Make, (bk.action.array.Make, "params"), (bk.action.array.Make, (bk.action.string.JsonEncode, (bk.action.map.Make, (bk.action.array.Make, "server_params", "client_input_params"), (bk.action.array.Make, (bk.action.map.Make, (bk.action.array.Make, "context_data", "device_id"), (bk.action.array.Make, "Q8He-ctx_1", "android-1")), (bk.action.map.Make, (bk.action.array.Make), (bk.action.array.Make))))))))`;
+	t.is(extractAppParameter({action}, apApp, 'context_data'), 'Q8He-ctx_1');
+});
+
 test('extractAppParameter: searches strings nested anywhere in the response', t => {
 	const result = {
 		layout: {
